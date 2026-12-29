@@ -184,6 +184,41 @@ func TestString(t *testing.T) {
 	}
 }
 
+func TestBindManyDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, value, allow string
+		want               []int
+	}{
+		{"empty", "", "true", []int{1, 2}},
+		{"only separators", "::::", "true", []int{1, 2}},
+		{"nonempty skips fallback", "::3::::4", "invalid", []int{3, 4}},
+		{"defaults disabled", "", "false", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GENV_ALLOW_DEFAULT", tc.allow)
+			t.Setenv("TEST_VAR", tc.value)
+			env := New()
+			var got []int
+			err := Parse(env, BindMany("TEST_VAR", &got, env.WithSplitKey("::")).Default("1::::2"))
+			if tc.want == nil {
+				assert.ErrorIs(t, err, ErrRequiredEnvironmentVariable)
+			} else {
+				assert.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("per-variable override", func(t *testing.T) {
+		t.Setenv("TEST_VAR", "")
+		env := New(WithAllowDefaultNever())
+		var got []string
+		err := Parse(env, BindMany("TEST_VAR", &got).Default("us-central1-a", env.WithAllowDefaultAlways()))
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"us-central1-a"}, got)
+	})
+}
+
 func TestManyString(t *testing.T) {
 	for name, test := range map[string]struct {
 		value    string

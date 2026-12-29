@@ -192,7 +192,10 @@ func (v *Var) resolveValue() (string, error) {
 	if v.found {
 		return v.value, nil
 	}
+	return v.resolveFallback()
+}
 
+func (v *Var) resolveFallback() (string, error) {
 	fb, err := v.fb.resolve(v.genv)
 	if err != nil {
 		return "", fmt.Errorf("resolve fallback: %w", err)
@@ -213,11 +216,33 @@ func parseMany[T any](ev *Var, result *[]T, opts ...Opt[Var]) error {
 		return errors.New("split key cannot be empty")
 	}
 
-	value, err := ev.resolveValue()
-	if err != nil {
-		return fmt.Errorf(errFmtInvalidVar, ev.key, err)
+	var vars []Var
+	if ev.found {
+		vars = ev.splitValues(ev.value)
+	}
+	if len(vars) == 0 {
+		value, err := ev.resolveFallback()
+		if err != nil {
+			return fmt.Errorf(errFmtInvalidVar, ev.key, err)
+		}
+		vars = ev.splitValues(value)
+	}
+	if !ev.optional && len(vars) == 0 {
+		return fmt.Errorf(errFmtInvalidVar, ev.key, ErrRequiredEnvironmentVariable)
 	}
 
+	for _, ev := range vars {
+		v := new(T)
+		err := assignValue(&ev, v)
+		if err != nil {
+			return fmt.Errorf(errFmtInvalidVar, ev.key, err)
+		}
+		*result = append(*result, *v)
+	}
+	return nil
+}
+
+func (ev *Var) splitValues(value string) []Var {
 	split := strings.Split(value, ev.splitKey)
 	vars := make([]Var, 0, len(split))
 	for _, val := range split {
@@ -233,19 +258,7 @@ func parseMany[T any](ev *Var, result *[]T, opts ...Opt[Var]) error {
 			genv:         ev.genv,
 		})
 	}
-	if !ev.optional && len(vars) == 0 {
-		return fmt.Errorf(errFmtInvalidVar, ev.key, ErrRequiredEnvironmentVariable)
-	}
-
-	for _, ev := range vars {
-		v := new(T)
-		err := assignValue(&ev, v)
-		if err != nil {
-			return fmt.Errorf(errFmtInvalidVar, ev.key, err)
-		}
-		*result = append(*result, *v)
-	}
-	return nil
+	return vars
 }
 
 // assignValue parses an environment variable into the target. The assignment only occurs
@@ -468,6 +481,7 @@ func Bind[T any](key string, target *T) VarFunc {
 
 // BindMany creates a VarFunc that will register and parse a slice of values.
 // The type is inferred from the pointer using generics (no reflection).
+// If splitting yields no non-empty values, an allowed default is split the same way.
 //
 // Example:
 //
